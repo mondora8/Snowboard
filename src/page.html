@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Whiteout 2300</title>
+<meta name="claude:search" content="Whiteout 2300 is a 3D snowboard racing game: ride a 2.3 km frozen canyon, grind neon rails, jump crevasses and outrun an avalanche. Solo time trial and two-player split screen, with keyboard, gamepad and touch controls.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<style>
+:root{--cy:#2ff3ff;--mg:#ff3fc8;--pu:#8a4dff;--ink:#e8f6ff;--bg:rgba(9,11,34,.78)}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+html,body{width:100%;height:100%;overflow:hidden;background:#05071a;color:var(--ink);font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif;touch-action:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:min(2.2vh,16px);padding:max(14px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));overflow:auto;touch-action:pan-y;animation:in .35s ease both}
+.hidden{display:none!important}
+@keyframes in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+h1{font-size:clamp(42px,11vw,132px);font-style:italic;font-weight:900;letter-spacing:-.02em;line-height:.9;text-align:center;background:linear-gradient(180deg,#fff 20%,var(--cy) 55%,var(--pu));-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 26px rgba(47,243,255,.45));animation:glow 3s ease-in-out infinite}
+@keyframes glow{50%{filter:drop-shadow(0 0 34px rgba(255,63,200,.55))}}
+h2{font-size:clamp(20px,4.4vmin,40px);font-style:italic;font-weight:900;letter-spacing:.06em;text-shadow:0 0 18px rgba(47,243,255,.6);text-align:center}
+.sub{letter-spacing:.5em;font-weight:700;font-size:clamp(10px,1.8vw,16px);text-align:center;text-shadow:0 1px 8px #000}
+.menu{display:flex;flex-direction:column;gap:min(1.4vh,10px);width:min(360px,86vw)}
+.btn{padding:min(1.9vh,14px) 24px;font-weight:800;font-style:italic;letter-spacing:.1em;font-size:clamp(13px,2.6vmin,18px);background:var(--bg);border-left:4px solid var(--cy);clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%);text-align:left;transition:transform .15s,background .15s}
+.btn:hover,.btn:focus-visible{transform:translateX(6px);background:linear-gradient(90deg,rgba(47,243,255,.35),rgba(138,77,255,.35));outline:none}
+.btn.primary{border-color:var(--mg);background:linear-gradient(90deg,rgba(255,63,200,.6),rgba(138,77,255,.55))}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center}
+.row .btn{min-width:150px}
+.panel{background:var(--bg);border:1px solid rgba(47,243,255,.3);padding:min(2.4vh,18px) 22px;width:min(640px,94vw);box-shadow:0 0 40px rgba(20,10,80,.6);backdrop-filter:blur(8px)}
+#title{justify-content:space-between;padding-top:9vh;padding-bottom:9vh}
+.pulse{animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.35}}
+#menu{align-items:flex-start;padding-left:max(6vw,env(safe-area-inset-left))}
+#menu h2{text-align:left;font-size:clamp(28px,7vmin,60px)}
+#select{justify-content:space-between;pointer-events:none}
+#select>*{pointer-events:auto}
+#custom{position:fixed;right:max(12px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);width:min(270px,36vw);max-height:58vh;overflow:auto;padding:10px 12px;background:var(--bg);touch-action:pan-y}
+#custom h4{font-size:11px;letter-spacing:.2em;margin:7px 0 4px;color:var(--cy)}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.sw button{width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.25)}
+.sw button.sel{border-color:#fff;box-shadow:0 0 10px #fff}
+#who{position:fixed;left:max(16px,env(safe-area-inset-left));top:50%;transform:translateY(-50%);max-width:30vw}
+#who b{display:block;font-size:clamp(20px,4.5vw,42px);font-style:italic;font-weight:900;line-height:1;text-shadow:0 0 20px var(--mg)}
+#who span{font-size:clamp(11px,1.5vw,15px);opacity:.85;text-shadow:0 1px 6px #000}
+table{width:100%;border-collapse:collapse;font-size:clamp(12px,2.6vmin,16px)}
+td,th{padding:min(.9vh,7px) 6px;border-bottom:1px solid rgba(255,255,255,.1);text-align:left}
+th{color:var(--cy);font-size:11px;letter-spacing:.2em}
+kbd{background:#1c2158;border:1px solid var(--cy);border-bottom-width:3px;border-radius:4px;padding:1px 7px;font:700 12px ui-monospace,monospace}
+label.opt{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:min(1.1vh,9px) 0;font-weight:700;letter-spacing:.08em;font-size:clamp(12px,2.6vmin,15px)}
+select{background:#141a48;color:var(--ink);border:1px solid var(--cy);padding:5px 10px;font:inherit}
+input[type=range]{accent-color:var(--mg);width:160px;touch-action:pan-x}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--mg)}
+/* HUD */
+#hud{position:fixed;inset:0;pointer-events:none}
+.view{position:absolute;overflow:hidden;font-variant-numeric:tabular-nums}
+.view .tl{position:absolute;left:max(12px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top))}
+.view .tr{position:absolute;right:max(54px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));text-align:right}
+.lab{font-size:10px;letter-spacing:.28em;color:var(--cy);font-weight:800;text-shadow:0 1px 4px #000}
+.time{font-size:clamp(22px,6vmin,44px);font-weight:900;font-style:italic;text-shadow:0 0 14px rgba(47,243,255,.7),0 2px 4px #000;line-height:1.05}
+.delta{font-weight:800;font-size:clamp(12px,2.6vmin,18px);text-shadow:0 1px 4px #000}
+.spd{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));text-align:right}
+.spd b{font-size:clamp(30px,10vmin,76px);font-weight:900;font-style:italic;line-height:.9;text-shadow:0 0 18px rgba(255,63,200,.8),0 2px 4px #000}
+.prog{position:absolute;left:50%;transform:translateX(-50%);top:max(10px,env(safe-area-inset-top));width:min(38%,420px);text-align:center}
+.bar{position:relative;height:7px;background:rgba(10,12,40,.7);border:1px solid rgba(255,255,255,.25);margin-bottom:3px}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,var(--pu),var(--cy))}
+.bar em{position:absolute;left:0;top:0;bottom:0;background:rgba(255,63,120,.85)}
+.bar u{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;opacity:.6}
+.warn{position:absolute;left:50%;transform:translateX(-50%);top:17%;font-weight:900;font-style:italic;letter-spacing:.12em;font-size:clamp(13px,3.6vmin,24px);padding:3px 18px;background:rgba(190,15,90,.85);white-space:nowrap;animation:p .5s infinite}
+.pop{position:absolute;left:50%;top:30%;transform:translateX(-50%);font-weight:900;font-style:italic;font-size:clamp(18px,6vmin,46px);text-shadow:0 0 18px var(--cy),0 3px 6px #000;white-space:nowrap;text-align:center;animation:pop 1.5s ease both}
+.pop small{display:block;font-size:.5em;color:var(--cy)}
+@keyframes pop{0%{opacity:0;transform:translateX(-50%) scale(1.6)}12%{opacity:1;transform:translateX(-50%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translateX(-50%) translateY(-24px)}}
+.view.split .prog{top:auto;bottom:max(10px,env(safe-area-inset-bottom));left:12px;transform:none;width:52%;text-align:left}
+.view.mirroring .pop{top:52%}
+.who{font-weight:900;font-style:italic;font-size:14px;letter-spacing:.1em;color:var(--mg);text-shadow:0 1px 4px #000}
+#count{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:clamp(90px,34vmin,240px);font-weight:900;font-style:italic;pointer-events:none;text-shadow:0 0 40px var(--cy),0 6px 20px #000}
+#count span{animation:cnt .9s ease both}@keyframes cnt{from{transform:scale(1.8);opacity:0}25%{transform:scale(1);opacity:1}to{opacity:0;transform:scale(.8)}}
+#pauseBtn{position:fixed;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));width:40px;height:40px;background:var(--bg);font-weight:900;border:1px solid rgba(255,255,255,.3)}
+#touch{position:fixed;inset:0;pointer-events:none}
+#touch>*{pointer-events:auto;position:absolute;touch-action:none}
+#steerpad{left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:190px;height:96px;border-radius:50px;background:rgba(20,26,80,.4);border:2px solid rgba(47,243,255,.5);display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:24px;opacity:.9}
+#knob{position:absolute;left:58px;top:9px;width:74px;height:74px;border-radius:50%;background:radial-gradient(circle,rgba(47,243,255,.85),rgba(138,77,255,.5));pointer-events:none}
+.tb{border-radius:50%;background:rgba(20,26,80,.5);border:2px solid var(--cy);font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center}
+.tb.on{background:rgba(255,63,200,.7)}
+#tJump{right:max(22px,env(safe-area-inset-right));bottom:max(96px,calc(env(safe-area-inset-bottom) + 90px));width:94px;height:94px}
+#tSlam{right:calc(max(22px,env(safe-area-inset-right)) + 108px);bottom:max(86px,env(safe-area-inset-bottom));width:74px;height:74px;border-color:var(--mg)}
+#tBrake{right:calc(max(22px,env(safe-area-inset-right)) + 196px);bottom:max(20px,env(safe-area-inset-bottom));width:68px;height:68px;border-color:var(--pu)}
+body.touching .spd{right:auto;left:50%;transform:translateX(-50%);text-align:center}
+#rotate{position:fixed;inset:0;background:#05071a;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:30px;z-index:20}
+#rotate svg{animation:rot 2s ease-in-out infinite}@keyframes rot{50%,80%{transform:rotate(-90deg)}}
+@media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}#rotate.dismissed{display:none}}
+@media (max-width:760px){#custom{width:40vw}#who{max-width:26vw}}
+#err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:30px;background:#05071a;z-index:30}
+#skip{position:fixed;left:50%;transform:translateX(-50%);bottom:24px}
+.letter{position:fixed;left:0;right:0;height:8vh;background:#000}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud" class="hidden"></div>
+<div id="count"></div>
+<div id="touch" class="hidden">
+  <div id="steerpad" aria-label="steer"><span>◀</span><div id="knob"></div><span>▶</span></div>
+  <button class="tb" id="tBrake">BRAKE</button><button class="tb" id="tSlam">SLAM</button><button class="tb" id="tJump">JUMP</button>
+</div>
+<button id="pauseBtn" class="hidden" aria-label="Pause">II</button>
+<div id="replayUI" class="hidden"><div class="letter" style="top:0"></div><div class="letter" style="bottom:0"></div><button class="btn" id="skip">SKIP REPLAY ▶▶</button></div>
+<div id="ui"></div>
+<div id="rotate">
+  <svg width="70" height="110" viewBox="0 0 70 110" fill="none" stroke="#2ff3ff" stroke-width="5"><rect x="5" y="5" width="60" height="100" rx="12"/><path d="M27 92h16"/></svg>
+  <h2>TURN YOUR PHONE SIDEWAYS</h2><p>Whiteout 2300 plays in landscape.</p>
+  <button class="btn" id="anyway">PLAY UPRIGHT ANYWAY</button>
+</div>
+<div id="err"></div>
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>
