@@ -111,10 +111,10 @@ export class Gfx {
 }
 
 export function makeLights(scene, renderer, quality) {
-  const hemi = new THREE.HemisphereLight(0x6f8fe8, 0x2a1466, 0.8); scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xbfd2ff, 1.8);
-  const rim = new THREE.DirectionalLight(0xff4fd0, 0.65);
-  const fill = new THREE.DirectionalLight(0x35d8ff, 0.4);
+  const hemi = new THREE.HemisphereLight(); scene.add(hemi);
+  const sun = new THREE.DirectionalLight();
+  const rim = new THREE.DirectionalLight();
+  const fill = new THREE.DirectionalLight();
   scene.add(sun, sun.target, rim, rim.target, fill, fill.target);
   if (quality.shadows) {
     sun.castShadow = true;
@@ -122,23 +122,33 @@ export function makeLights(scene, renderer, quality) {
     const c = sun.shadow.camera; c.left = -22; c.right = 22; c.top = 22; c.bottom = -22; c.near = 1; c.far = 90;
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
   }
-  // environment map with neon strips, so ice, goggles and boards have something to reflect
-  const env = new THREE.Scene();
-  env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    vertexShader: 'varying vec3 p; void main(){ p=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: 'varying vec3 p; void main(){ vec3 c = p.y>0.0 ? mix(vec3(0.22,0.3,0.62), vec3(0.03,0.05,0.18), p.y) : mix(vec3(0.3,0.38,0.62), vec3(0.04,0.04,0.12), -p.y); gl_FragColor=vec4(c,1.0); }',
-  })));
-  for (const [color, x, y, z, w, h] of [[0x2ff3ff, -30, 6, -10, 3, 22], [0xff3fc8, 30, 3, -14, 3, 16], [0x8a4dff, 6, 2, 30, 26, 3], [0xdde8ff, -12, 30, -18, 9, 9]]) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), side: THREE.DoubleSide }));
-    m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m);
+  let envTarget = null;
+  // environment map with neon strips, so ice, goggles and boards reflect the current track
+  function theme(t) {
+    const L = t.light;
+    hemi.color.setHex(L.sky); hemi.groundColor.setHex(L.ground); hemi.intensity = L.hemi;
+    sun.color.setHex(L.sun); sun.intensity = L.sunI; rim.color.setHex(L.rim); rim.intensity = L.rimI; fill.color.setHex(L.fill); fill.intensity = L.fillI;
+    const env = new THREE.Scene();
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({
+      side: THREE.BackSide, uniforms: { top: { value: new THREE.Color(t.sky.low) }, bottom: { value: new THREE.Color(L.ground) } },
+      vertexShader: 'varying vec3 p; void main(){ p=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+      fragmentShader: 'uniform vec3 top, bottom; varying vec3 p; void main(){ vec3 c = p.y>0.0 ? mix(top*3.0+0.05, top*0.6, p.y) : mix(bottom+top, bottom*0.3, -p.y); gl_FragColor=vec4(c,1.0); }',
+    }));
+    env.add(dome);
+    for (const [color, x, y, z, w, h] of [[t.neon[0], -30, 6, -10, 3, 22], [t.neon[1], 30, 3, -14, 3, 16], [t.neon[2], 6, 2, 30, 26, 3], [L.sun, -12, 30, -18, 9, 9]]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(4), side: THREE.DoubleSide }));
+      m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m);
+    }
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    envTarget?.dispose();
+    envTarget = pmrem.fromScene(env, 0.02);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.6;
+    pmrem.dispose();
+    env.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
   }
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(env, 0.02).texture;
-  scene.environmentIntensity = 0.6;
-  pmrem.dispose();
   return {
-    sun,
+    sun, theme,
     aim(p) {
       sun.position.set(p.x - 16, p.y + 30, p.z + 12); sun.target.position.set(p.x, p.y, p.z - 8);
       rim.position.set(p.x + 20, p.y + 6, p.z - 24); rim.target.position.copy(p);

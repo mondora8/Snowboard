@@ -2,9 +2,12 @@
 import * as THREE from 'three';
 import * as C from './course.js';
 import { Racer, botInput, noInput } from './sim.js';
-import { buildWorld, buildSky, at } from './world.js';
+import { buildWorld, at, sectionRange } from './world.js';
+import { buildSky } from './sky.js';
+import { TRACKS, trackById } from './tracks.js';
+import { THEMES } from './themes.js';
 import { Rider, CHARACTERS, SWATCHES } from './rider.js';
-import { Particles, Trail, Avalanche, Hazards, snowfall } from './fx.js';
+import { Particles, Trail, Avalanche, Hazards, weather } from './fx.js';
 import { Gfx, makeLights, QUALITY } from './render.js';
 import { Audio } from './audio.js';
 import * as Input from './input.js';
@@ -20,7 +23,13 @@ const store = {
 const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
 const settings = { quality: 'auto', music: 0.6, sfx: 0.8, blur: true, shake: true, cine: true, ...store.get('settings', {}) };
 const players = store.get('players', [{ char: 0, looks: {} }, { char: 1, looks: {} }]);
-let best = store.get('best', null);
+// best times are kept per track; the original single best belongs to the first one
+const bests = store.get('bests', null) || (store.get('best', null) ? { glacier: store.get('best') } : {});
+let cleared = store.get('cleared', 0); // highest number of tracks finished in order
+const unlocked = (i) => settings.unlockAll || i <= cleared;
+let trackId = null, pick = 0, mode = 'solo';
+const best = () => bests[trackId];
+const preview = { yaw: 0.6, pitch: 0.22, dist: 8, held: false, idle: 9, section: 0 };
 
 const autoQuality = () => (isTouch ? ((navigator.hardwareConcurrency || 4) >= 6 ? 'medium' : 'low') : 'high');
 const qualityName = () => (settings.quality === 'auto' ? autoQuality() : settings.quality);
@@ -30,6 +39,7 @@ let gfx, scene, lights, world, sky, snow, spray, sparks, audio, showcase;
 const rigs = [];
 let state = 'title', versus = false, racers = [], time = 0, countdown = 0, raceClock = 0, endTimer = -1, replay = null, resultsShown = false;
 let selecting = 0, demo;
+let auto = 0; // automated tests: the computer rides, this many times faster
 
 function makeRig(i) {
   const p = players[i];
@@ -38,8 +48,8 @@ function makeRig(i) {
   const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.15, 1400);
   camera.layers.enable(i + 1);
   return {
-    i, rider, camera, trail: new Trail(scene, 0), ava: new Avalanche(scene, i + 1, gfx.q.ava), haz: new Hazards(scene, i + 1, world.materials, world.geos.shard),
-    loop: null, shake: 0, flash: 0, look: V(), pos: V(), init: false, fov: 65, prevPos: V(), vel: V(), history: [], cine: 0, orbit: 0,
+    i, rider, camera, trail: new Trail(scene, 0), ava: new Avalanche(scene, i + 1, gfx.q.ava), haz: null,
+    loop: null, shake: 0, acc: 0, flash: 0, look: V(), pos: V(), init: false, fov: 65, prevPos: V(), vel: V(), history: [], cine: 0, orbit: 0,
   };
 }
 
@@ -50,14 +60,14 @@ function init() {
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x141a42, 0.0058);
   lights = makeLights(scene, gfx.renderer, gfx.q);
-  world = buildWorld(scene, gfx.q);
-  sky = buildSky(scene);
-  snow = snowfall(scene, gfx.q.snow);
+  snow = weather(scene, gfx.q.snow);
   spray = new Particles(scene, gfx.q.particles, { gravity: 10, drag: 1.6 });
   sparks = new Particles(scene, 500, { additive: true, gravity: 14, drag: 0.8 });
   audio = new Audio(); audio.setVolumes(settings.music, settings.sfx);
   rigs.push(makeRig(0), makeRig(1));
-  demo = new Racer(0, 0); demo.time = 4;
+  pick = Math.max(0, TRACKS.findIndex((t) => t.id === store.get('track', 'glacier')));
+  loadTrack(TRACKS[pick].id);
+  bindPreview(canvas);
   showcase = makeShowcase();
   resize();
   addEventListener('resize', resize);
@@ -75,6 +85,79 @@ function init() {
 }
 
 function resize() { gfx.resize(innerWidth, innerHeight); layoutHud(); }
+
+// ---------------- tracks ----------------
+// swap the whole environment: layout, scenery, sky, light, weather, pursuer and sound
+function loadTrack(id) {
+  if (id === trackId) return;
+  trackId = id;
+  const track = trackById(id), theme = THEMES[id];
+  world?.dispose(); sky?.dispose(); rigs.forEach((r) => r.haz?.dispose());
+  C.load(track);
+  world = buildWorld(scene, gfx.q, theme);
+  sky = buildSky(scene, theme);
+  lights.theme(theme);
+  snow.set(theme.weather);
+  audio.setTheme(theme);
+  for (const [i, rig] of rigs.entries()) {
+    rig.haz = new Hazards(scene, i + 1, world);
+    rig.ava.set(theme.chase);
+  }
+  spray?.clear(); sparks?.clear();
+  preview.section = 0;
+  newDemo();
+}
+
+function newDemo(s = 0) {
+  demo = new Racer(0, 0); demo.time = 4;
+  if (s > 0) { demo.respawnAt(s); demo.checkpoint = C.CHECKPOINTS.filter((c) => c <= s).length - 1; }
+  if (rigs.length) resetRig(rigs[0]);
+}
+
+// drag to swing the preview camera round the rider, wheel or pinch to zoom
+function bindPreview(canvas) {
+  const pts = new Map();
+  let span = 0;
+  const onPreview = () => state === 'menu' && $('#tracks');
+  addEventListener('pointerdown', (e) => { if (onPreview() && !e.target.closest('button, .card')) pts.set(e.pointerId, [e.clientX, e.clientY]); });
+  addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    if (pts.size === 1) { preview.yaw += (e.clientX - p[0]) * 0.008; preview.pitch = clamp(preview.pitch + (e.clientY - p[1]) * 0.005, -0.05, 1.2); }
+    p[0] = e.clientX; p[1] = e.clientY;
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (span) preview.dist = clamp(preview.dist * (span / d), 4, 22); span = d; }
+    preview.idle = 0;
+  });
+  const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) span = 0; };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  addEventListener('wheel', (e) => { if (onPreview()) { preview.dist = clamp(preview.dist * (1 + Math.sign(e.deltaY) * 0.1), 4, 22); preview.idle = 0; } }, { passive: true });
+}
+
+// show a track on the selection screen (the heavy build happens after the label paints)
+function choose(i) {
+  pick = (i + TRACKS.length) % TRACKS.length;
+  showTracks(TRACKS[pick].id !== trackId);
+  if (TRACKS[pick].id !== trackId) {
+    const want = pick;
+    setTimeout(() => { if (want !== pick || !$('#tracks')) return; loadTrack(TRACKS[pick].id); showTracks(false); }, 60);
+  }
+}
+const showTracks = (loading) => show('tracks', { loading });
+
+function trackCard(loading) {
+  const t = TRACKS[pick], open = unlocked(pick), b = bests[t.id];
+  const pips = '◆'.repeat(t.difficulty) + '◇'.repeat(5 - t.difficulty);
+  const level = ['', 'EASY', 'MODERATE', 'HARD', 'VERY HARD', 'EXTREME'][t.difficulty];
+  const lock = open ? (pick < cleared ? '✔ CLEARED' : 'UNLOCKED') : `🔒 FINISH ${TRACKS[pick - 1].name} TO UNLOCK`;
+  return `<div class="card">
+    <div class="lab">TRACK ${pick + 1} OF ${TRACKS.length} · ${mode === 'versus' ? '2-PLAYER VERSUS' : mode === 'practice' ? 'PRACTICE, NO CHASE' : 'SOLO TIME TRIAL'}</div>
+    <h3>${t.name}</h3><div class="tag">${t.sub}</div>
+    <div class="facts"><span>DIFFICULTY</span><b><i>${pips}</i> ${level}</b><span>DISTANCE</span><b>${(t.length / 1000).toFixed(2)} KM · ${t.sections.length - 1} CHECKPOINTS</b>
+    <span>BEST TIME</span><b>${b ? fmtTime(b.time) : '— — —'}</b><span>WEATHER</span><b>${t.weather}</b><span>HAZARDS</span><b>${t.hazards}</b><span>SPECIAL</span><b>${t.mechanic}</b><span>STATUS</span><b class="${open ? '' : 'locked'}">${lock}</b></div>
+    <div class="row">${`<button class="btn" data-a="trackPrev" aria-label="previous track">◀</button>`}<button class="btn primary" data-a="${open && !loading ? 'trackGo' : 'none'}" ${open && !loading ? '' : 'disabled'}>${loading ? 'BUILDING…' : open ? 'SELECT' : 'LOCKED'}</button><button class="btn" data-a="trackNext" aria-label="next track">▶</button></div>
+    <div class="row">${`<button class="btn small" data-a="view">NEXT VIEW</button>`}<button class="btn small" data-a="menu">BACK</button></div>
+  </div><div class="hint lab">DRAG THE MOUNTAIN TO LOOK AROUND</div>`;
+}
 
 // ---------------- character showcase ----------------
 function makeShowcase() {
@@ -123,8 +206,10 @@ function show(name, data) {
       <div class="row" style="flex-direction:column">${btn(isTouch ? 'TAP TO DROP IN' : 'PRESS ENTER TO DROP IN', 'menu', 'primary pulse')}</div>`;
   } else if (name === 'menu') {
     el.innerHTML = `<h2>WHITEOUT 2300</h2><div class="menu">
-      ${btn('SOLO TIME TRIAL', 'solo', 'primary')}${btn('2-PLAYER VERSUS', 'versus')}${btn('CHARACTERS', 'chars')}${btn('CONTROLS', 'controls')}${btn('SETTINGS', 'settings')}</div>
-      <p class="sub" style="letter-spacing:.2em">PERSONAL BEST ${best ? fmtTime(best.time) : '— — —'}</p>`;
+      ${btn('SOLO TIME TRIAL', 'solo', 'primary')}${btn('2-PLAYER VERSUS', 'versus')}${btn('PRACTICE MODE', 'practice')}${btn('CHARACTERS', 'chars')}${btn('CONTROLS', 'controls')}${btn('SETTINGS', 'settings')}</div>
+      <p class="sub" style="letter-spacing:.2em">${Math.min(cleared, TRACKS.length)}/${TRACKS.length} TRACKS CLEARED</p>`;
+  } else if (name === 'tracks') {
+    el.innerHTML = trackCard(data.loading);
   } else if (name === 'select') {
     const p = players[selecting], c = CHARACTERS[p.char], look = { ...c.look, ...p.looks[p.char] };
     const sw = Object.entries(SWATCHES).map(([k, list]) => `<h4>${k === 'jacket' ? 'JACKET' : k.toUpperCase()}</h4><div class="sw">${list.map((col) => `<button style="background:${col}" class="${look[k] === col ? 'sel' : ''}" data-k="${k}" data-c="${col}" aria-label="${k} ${col}"></button>`).join('')}</div>`).join('');
@@ -132,7 +217,7 @@ function show(name, data) {
     el.innerHTML = `<h2>${versus ? `PLAYER ${selecting + 1} — ` : ''}CHOOSE YOUR RIDER</h2>${versus && isTouch ? '<div class="lab">VERSUS: PLAYER 2 NEEDS A GAMEPAD OR KEYBOARD</div>' : ''}
       <div id="who"><b>${c.name.replace(' ', '<br>')}</b><span>${c.tag}</span></div>
       <div id="custom">${sw}<h4>SNOWBOARD</h4><div class="sw">${boards}</div></div>
-      <div class="row">${btn('◀', 'prev')}${btn(data?.browse ? 'DONE' : versus && selecting === 0 ? 'NEXT PLAYER' : 'DROP IN', data?.browse ? 'menu' : 'confirm', 'primary')}${btn('▶', 'next')}${data?.browse ? '' : btn('BACK', 'menu')}</div>`;
+      <div class="row">${btn('◀', 'prev')}${btn(data?.browse ? 'DONE' : versus && selecting === 0 ? 'NEXT PLAYER' : 'DROP IN', data?.browse ? 'menu' : 'confirm', 'primary')}${btn('▶', 'next')}${data?.browse ? '' : btn('BACK', 'toTracks')}</div>`;
     el.browse = data?.browse;
   } else if (name === 'controls') {
     const rows = [['Steer / spin in the air', '<kbd>A</kbd> <kbd>D</kbd>', '<kbd>←</kbd> <kbd>→</kbd>', 'Left stick', 'Slide the pad'], ['Jump (hold for height)', '<kbd>Space</kbd>', '<kbd>↑</kbd>', 'A / ✕', 'JUMP'], ['Air-slam (boost on big drops)', '<kbd>Left Shift</kbd>', '<kbd>Right Shift</kbd> <kbd>/</kbd>', 'B / ◯', 'SLAM'], ['Brake · grab in the air', '<kbd>S</kbd>', '<kbd>↓</kbd>', 'Left trigger', 'BRAKE'], ['Tuck for speed', '<kbd>W</kbd>', '<kbd>.</kbd>', 'Right trigger', '—'], ['Pause', '<kbd>Esc</kbd>', '<kbd>P</kbd>', 'Start', 'II']];
@@ -147,9 +232,10 @@ function show(name, data) {
       ${opt('MOTION BLUR', `<input type="checkbox" data-s="blur" ${settings.blur ? 'checked' : ''}>`)}
       ${opt('CAMERA SHAKE', `<input type="checkbox" data-s="shake" ${settings.shake ? 'checked' : ''}>`)}
       ${opt('CINEMATIC CAMERAS & REPLAY', `<input type="checkbox" data-s="cine" ${settings.cine ? 'checked' : ''}>`)}
+      ${opt('UNLOCK ALL TRACKS', `<input type="checkbox" data-s="unlockAll" ${settings.unlockAll ? 'checked' : ''}>`)}
     </div><div class="row">${btn('BACK', 'menu')}${btn('FULL SCREEN', 'full')}</div>`;
   } else if (name === 'pause') {
-    el.innerHTML = `<h2>PAUSED</h2><div class="menu">${btn('RESUME', 'resume', 'primary')}${btn('RESTART RACE', 'restart')}${btn('FULL SCREEN', 'full')}${btn('MAIN MENU', 'menu')}</div>`;
+    el.innerHTML = `<h2>PAUSED</h2><div class="menu">${btn('RESUME', 'resume', 'primary')}${btn('RESTART RACE', 'restart')}${mode === 'practice' ? btn('SKIP TO NEXT CHECKPOINT', 'skipCp') + btn('BACK ONE CHECKPOINT', 'backCp') : ''}${btn('FULL SCREEN', 'full')}${btn('MAIN MENU', 'menu')}</div>`;
   } else if (name === 'results') el.innerHTML = data;
   el.addEventListener('click', onClick);
   el.addEventListener('change', onSetting);
@@ -181,8 +267,14 @@ function onClick(e) {
   audio.start(); audio.play('click');
   const browse = $('#select')?.browse;
   if (a === 'menu') { if (state !== 'title' && state !== 'menu') toMenu(); else { state = 'menu'; show('menu'); } }
-  else if (a === 'solo' || a === 'versus') { versus = a === 'versus'; selecting = 0; state = 'menu'; refreshShowcase(); show('select'); }
-  else if (a === 'chars') { versus = false; selecting = 0; refreshShowcase(); show('select', { browse: true }); }
+  else if (a === 'solo' || a === 'versus' || a === 'practice') { mode = a; versus = a === 'versus'; state = 'menu'; choose(pick); }
+  else if (a === 'trackPrev' || a === 'trackNext') choose(pick + (a === 'trackNext' ? 1 : -1));
+  else if (a === 'view') { preview.section = (preview.section + 1) % (C.SECTIONS.length - 1); newDemo(preview.section ? C.SECTIONS[preview.section].s + 4 : 0); }
+  else if (a === 'trackGo') { store.set('track', TRACKS[pick].id); selecting = 0; refreshShowcase(); show('select'); }
+  else if (a === 'toTracks') choose(pick);
+  else if (a === 'nextTrack') { toMenu(); choose(pick + 1); }
+  else if (a === 'skipCp' || a === 'backCp') jumpCheckpoint(a === 'skipCp' ? 1 : -1);
+  else if (a === 'chars') { mode = 'solo'; versus = false; selecting = 0; refreshShowcase(); show('select', { browse: true }); }
   else if (a === 'prev' || a === 'next') {
     const p = players[selecting]; p.char = (p.char + (a === 'next' ? 1 : CHARACTERS.length - 1)) % CHARACTERS.length;
     store.set('players', players); refreshShowcase(); show('select', { browse });
@@ -232,19 +324,22 @@ function padMenu(pads) {
 
 // ---------------- race flow ----------------
 function resetRig(rig) {
-  rig.trail.clear(); rig.haz.reset(); rig.init = false; rig.shake = rig.flash = rig.cine = 0; rig.history = []; rig.rider.scarf.ready = false;
+  rig.trail.clear(); rig.haz?.reset(); rig.init = false; rig.shake = rig.flash = rig.cine = 0; rig.history = []; rig.rider.scarf.ready = false;
   rig.rider.clock = 0; rig.ava.spray.clear();
 }
 
 function startRace() {
   const n = versus ? 2 : 1;
+  loadTrack(TRACKS[pick].id);
   racers = [];
   for (let i = 0; i < 2; i++) {
     const rig = rigs[i];
     if (i < n) {
       const p = players[i];
       rig.rider.build(p.char, p.looks[p.char]);
-      racers.push(new Racer(i, versus ? (i ? 2.2 : -2.2) : 0));
+      const r = new Racer(i, versus ? (i ? 2.2 : -2.2) : 0);
+      r.chase = mode !== 'practice';
+      racers.push(r);
       resetRig(rig);
       if (!rig.loop) rig.loop = audio.makeLoop(versus ? (i ? 0.5 : -0.5) : 0);
       else if (rig.loop.pan.pan) rig.loop.pan.pan.value = versus ? (i ? 0.5 : -0.5) : 0;
@@ -263,7 +358,7 @@ function toMenu() {
   state = 'menu'; racers = []; replay = null; endTimer = -1;
   audio.silenceLoops(); audio.intensity = 0;
   $('#count').innerHTML = ''; $('#replayUI').classList.add('hidden');
-  demo = new Racer(0, 0); demo.time = 4; resetRig(rigs[0]);
+  newDemo();
   rigs[0].rider.setVisible(true); rigs[1].rider.setVisible(false);
   show('menu');
 }
@@ -278,6 +373,14 @@ function continueRace() {
   const r = racers[0];
   r.continueFromCheckpoint(); resetRig(rigs[0]);
   state = 'race'; endTimer = -1; resultsShown = false; replay = null; show(null);
+}
+
+function jumpCheckpoint(dir) {
+  const r = racers[0];
+  const i = clamp(r.checkpoint + dir, -1, C.CHECKPOINTS.length - 1);
+  const at0 = i >= 0 ? C.CHECKPOINTS[i] : C.START_S;
+  r.respawnAt(at0 + 1); r.checkpoint = i; r.finished = false; r.fallen.clear(); r.hit.clear();
+  resetRig(rigs[0]); state = 'race'; endTimer = -1; resultsShown = false; show(null);
 }
 
 function pop(i, text, sub = '') {
@@ -306,16 +409,28 @@ function handleEvents(r, rig) {
       if (e.quality === 'sketchy') pop(i, 'SKETCHY LANDING');
       if (e.boost) { audio.play('boost'); rig.flash = 0.25; }
     } else if (e.type === 'slam') audio.play('boost');
-    else if (e.type === 'crash') { audio.play('crash'); rig.shake = 0.8; rig.cine = 1.25; burst(p, 110, 0xdcebff, 13, 0.3, 1.1, 0.8); pop(i, e.kind === 'bad landing' ? 'BAD LANDING' : 'WIPEOUT!'); }
+    else if (e.type === 'crash') { audio.play(e.kind === 'laser' ? 'laser' : 'crash'); rig.shake = 0.8; rig.cine = 1.25; burst(p, 110, e.kind === 'lava' ? 0xff6a20 : 0xdcebff, 13, 0.3, 1.1, 0.8, e.kind === 'lava' ? sparks : spray); pop(i, { 'bad landing': 'BAD LANDING', lava: 'SCORCHED!', laser: 'ZAPPED!', explosion: 'BLASTED!' }[e.kind] || 'WIPEOUT!'); }
+    else if (e.type === 'vent') { audio.play('vent'); pop(i, 'STEAM LAUNCH'); burst(p, 90, 0xf0e0d8, 10, 0.5, 1.2, 2.2); }
+    else if (e.type === 'bog') { audio.play('bog'); pop(i, e.water ? 'THIN ICE!' : 'SNOW PIT'); burst(p, 50, 0xdcebff, 7, 0.3, 0.8); }
+    else if (e.type === 'railBoost') { audio.play('boost'); rig.flash = 0.15; }
+    else if (e.type === 'mineArm') { if (Math.abs(e.mine.s - r.s) < 90) audio.play('beep'); }
+    else if (e.type === 'mineBoom') {
+      const m = e.mine, q = at(m.s, m.d, C.groundY(m.s, m.d) + 0.6);
+      if (Math.abs(m.s - r.s) < 80) { audio.play('explode'); rig.shake = Math.max(rig.shake, 0.45); }
+      burst(q, 70, 0xff7a20, 17, 0.45, 0.9, 1, sparks); burst(q, 40, 0x3a2a2a, 11, 0.8, 1.4);
+    }
     else if (e.type === 'stumble' || e.type === 'scrape') { audio.play('stumble'); rig.shake = Math.max(rig.shake, 0.25); burst(p, 20, 0xdcebff, 6, 0.18, 0.5); }
     else if (e.type === 'smash') { audio.play('explode'); burst(p, 60, 0xff6ad5, 12, 0.15, 0.7, 1, sparks); }
     else if (e.type === 'railStart') { audio.play('rail', e.combo); pop(i, e.combo > 1 ? `RAIL COMBO ×${e.combo}` : 'RAIL GRIND', `+${150 * e.combo}`); burst(p, 30, 0x9ff8ff, 8, 0.07, 0.45, 1, sparks); }
     else if (e.type === 'checkpoint') {
       audio.play('checkpoint');
       let sub = fmtTime(e.time);
-      if (best?.splits?.[e.index] != null) { const d = e.time - best.splits[e.index]; sub += `  ${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`; }
+      if (best()?.splits?.[e.index] != null && mode === 'solo') { const d = e.time - best().splits[e.index]; sub += `  ${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`; }
       pop(i, `CHECKPOINT ${e.index + 1}`, sub);
-    } else if (e.type === 'fall') { audio.play('crash'); rig.trail.clear(); rig.haz.collapseT = -1; rig.init = false; rig.flash = 0.6; pop(i, 'INTO THE CREVASSE', 'BACK TO CHECKPOINT  +1.00'); }
+    } else if (e.type === 'fall') {
+      audio.play('crash'); rig.trail.clear(); rig.haz.collapses.forEach((c) => { c.t = -1; }); rig.init = false; rig.flash = 0.6;
+      pop(i, e.why === 'cliff' ? 'OVER THE EDGE' : { inferno: 'INTO THE LAVA', city: 'BETWEEN THE ROOFS', apocalypse: 'INTO THE ABYSS' }[trackId] || 'INTO THE CREVASSE', 'BACK TO CHECKPOINT  +1.00');
+    }
     else if (e.type === 'iceFall') audio.play('crack');
     else if (e.type === 'finish') { audio.play('finish'); rig.flash = 0.4; rig.orbit = 0; const other = racers[1 - i]; pop(i, versus ? (other?.finished ? '2ND PLACE' : 'WINNER!') : 'FINISH!', fmtTime(e.time)); }
     else if (e.type === 'buried') { audio.play('buried'); rig.shake = 1.4; rig.flash = 0.5; pop(i, 'BURIED!', versus ? 'OUT OF THE RACE' : ''); }
@@ -349,28 +464,30 @@ function results() {
     let w = null;
     if (a.finished && b.finished) w = a.finishTime <= b.finishTime ? 0 : 1;
     else if (a.finished) w = 0; else if (b.finished) w = 1; else w = a.s >= b.s ? 0 : 1;
-    const row = (r, i) => `<tr><td><b>PLAYER ${i + 1}</b><br>${CHARACTERS[players[i].char].name}</td><td>${r.finished ? fmtTime(r.finishTime) : r.buried ? `Buried at ${r.s.toFixed(0)} m` : `Reached ${r.s.toFixed(0)} m`}</td><td>${r.score}</td></tr>`;
+    const row = (r, i) => `<tr><td><b>PLAYER ${i + 1}</b><br>${CHARACTERS[players[i].char].name}</td><td>${r.finished ? fmtTime(r.finishTime) : r.buried ? `Caught at ${r.s.toFixed(0)} m` : `Reached ${r.s.toFixed(0)} m`}</td><td>${r.score}</td></tr>`;
     html = `<h2>PLAYER ${w + 1} WINS!</h2><div class="panel"><table><tr><th>RIDER</th><th>FINISH TIME</th><th>STYLE</th></tr>${row(a, 0)}${row(b, 1)}</table></div><div class="row">${btn('REMATCH', 'restart', 'primary')}${btn('MAIN MENU', 'menu')}</div>`;
   } else {
-    const r = racers[0];
+    const r = racers[0], practice = mode === 'practice';
     let pbText = '';
-    if (r.finished) {
+    if (r.finished && !practice) {
       const eligible = !r.assisted;
-      const prev = best?.time;
-      if (eligible && (!best || r.finishTime < best.time)) { best = { time: r.finishTime, splits: [...r.splits] }; store.set('best', best); pbText = prev ? `NEW PERSONAL BEST  −${(prev - r.finishTime).toFixed(2)}` : 'FIRST PERSONAL BEST SET'; }
+      const prev = best()?.time;
+      if (eligible && (!best() || r.finishTime < prev)) { bests[trackId] = { time: r.finishTime, splits: [...r.splits] }; store.set('bests', bests); pbText = prev ? `NEW PERSONAL BEST  −${(prev - r.finishTime).toFixed(2)}` : 'FIRST PERSONAL BEST SET'; }
       else pbText = !eligible ? 'Continued from a checkpoint, so not counted as a best' : `${(r.finishTime - prev).toFixed(2)} s behind your best`;
+      if (pick === cleared) { cleared++; store.set('cleared', cleared); if (cleared < TRACKS.length) pbText += `<br>${TRACKS[cleared].name} UNLOCKED`; }
     }
     const splits = C.CHECKPOINTS.map((s, i) => `<tr><td>Checkpoint ${i + 1} · ${s} m</td><td>${r.splits[i] != null ? fmtTime(r.splits[i]) : '—'}</td></tr>`).join('');
-    html = `<h2>${r.finished ? 'YOU OUTRAN THE MOUNTAIN' : 'BURIED BY THE AVALANCHE'}</h2>
+    const next = r.finished && !practice && pick < TRACKS.length - 1 && unlocked(pick + 1);
+    html = `<h2>${practice ? 'PRACTICE RUN COMPLETE' : r.finished ? C.TRACK.tagline.startsWith('DO') ? 'YOU SURVIVED THE FINAL RUN' : 'YOU MADE IT OUT' : `CAUGHT BY THE ${C.TRACK.chaseName}`}</h2>
       <div class="time">${r.finished ? fmtTime(r.finishTime) : `${r.s.toFixed(0)} / ${C.LENGTH} m`}</div><div class="delta">${pbText}</div>
       <div class="panel" style="max-width:420px"><table>${splits}<tr><td>Style score</td><td>${r.score}</td></tr><tr><td>Wipeouts</td><td>${r.crashes + r.falls}</td></tr></table></div>
-      <div class="row">${r.finished ? '' : btn('CONTINUE FROM CHECKPOINT', 'continue', 'primary')}${btn('RACE AGAIN', 'restart', r.finished ? 'primary' : '')}${btn('MAIN MENU', 'menu')}</div>`;
+      <div class="row">${r.finished ? '' : btn('CONTINUE FROM CHECKPOINT', 'continue', 'primary')}${next ? btn('NEXT TRACK', 'nextTrack', 'primary') : ''}${btn('RACE AGAIN', 'restart', r.finished && !next ? 'primary' : '')}${btn('MAIN MENU', 'menu')}</div>`;
   }
   show('results', html);
 }
 
 // ---------------- replay ----------------
-const SNAP = ['s', 'd', 'y', 'v', 'head', 'vel', 'spin', 'grounded', 'crash', 'steer', 'charge', 'landComp', 'airTime', 'wobble', 'slamming', 'grab', 'brake', 'tuck', 'finished', 'surface', 'ava'];
+const SNAP = ['time', 's', 'd', 'y', 'v', 'head', 'vel', 'spin', 'grounded', 'crash', 'steer', 'charge', 'landComp', 'airTime', 'wobble', 'slamming', 'grab', 'brake', 'tuck', 'finished', 'surface', 'ava'];
 function record(rig, r, dt) {
   const s = { dt, rail: !!r.rail };
   for (const k of SNAP) s[k] = r[k];
@@ -397,7 +514,7 @@ function placeRider(rig, r, dt, victory) {
   const hd = C.heading(r.s);
   let pitch;
   if (r.rail) pitch = Math.atan((C.railPoint(r.rail, r.s + 1).y - C.railPoint(r.rail, r.s - 1).y) / 2);
-  else if (r.grounded && !r.crash) pitch = Math.atan((C.groundY(r.s + 0.7, r.d) - C.groundY(r.s - 0.7, r.d)) / 1.4);
+  else if (r.grounded && !r.crash) pitch = Math.atan((C.groundY(r.s + 0.7, r.d, r.time) - C.groundY(r.s - 0.7, r.d, r.time)) / 1.4);
   else pitch = clamp(Math.atan2(r.vy || 0, Math.max(10, r.v)) * 0.55, -0.55, 0.45);
   if (!isFinite(pitch) || Math.abs(pitch) > 0.9) pitch = -0.25;
   R.pose.pitch = damp(R.pose.pitch, pitch, r.grounded ? 18 : 5, dt);
@@ -459,8 +576,8 @@ function riderFx(rig, r, dt) {
 
 // a point circling the rider that never ends up inside the snow banks or walls
 function orbitPoint(s, d, y, angle, radius, out) {
-  const cs = s - Math.cos(angle) * radius, hw = C.halfWidth(cs) - 1;
-  const cd = clamp(d + Math.sin(angle) * radius, -hw, hw);
+  const cs = s - Math.cos(angle) * radius;
+  const cd = clamp(d + Math.sin(angle) * radius, C.loBound(cs) + 1, C.hiBound(cs) - 1);
   return at(cs, cd, Math.max(y - (C.baseY(s) - C.baseY(cs)), C.gapAt(cs, cd) ? -1e9 : C.groundY(cs, cd) + 1.2), out);
 }
 
@@ -479,11 +596,13 @@ function updateCamera(rig, r, dt) {
   const aspectFix = cam.aspect < 1.2 ? 1.18 : cam.aspect > 2.4 ? 0.92 : 1;
   const want = V();
   let camS = r.s - dist * aspectFix, camD = r.d + side - Math.sin(r.vel) * dist * 0.7;
-  const hw = C.halfWidth(camS) - 0.2;
-  camD = clamp(camD, -hw, hw);
+  camD = clamp(camD, C.loBound(camS) + 0.2, C.hiBound(camS) - 0.2);
+  // stay on the rider's side of the ridge beside a side route
+  for (const { d: wall } of C.dividerAt(camS)) { const side = Math.sign(r.d - wall) || 1; if ((camD - wall) * side < 1.1) camD = wall + side * 1.1; }
   let y = r.y + h - (C.baseY(r.s) - C.baseY(camS)) * -0.55;
   y = Math.max(y, C.baseY(camS) + 1.1, C.gapAt(camS, camD) ? -1e9 : C.groundY(camS, camD) + 1.1);
-  if (camS > 1110 && camS < 1440) y = Math.min(y, C.baseY(camS) + 5.6);
+  const roof = world.theme.roof && sectionRange(world.theme.roof.section);
+  if (roof && camS > roof[0] + 8 && camS < roof[1] - 8) y = Math.min(y, C.baseY(camS) + 5.6);
   at(camS, camD, y, want);
   const look = at(r.s + ahead, r.d * 0.9, r.y + 0.75 - (C.baseY(r.s) - C.baseY(r.s + ahead)) * (air ? 0.35 : 0.7), V());
   if (r.buried) { at(r.ava + 24, 0, C.baseY(r.ava + 24) + 7, want); at(r.ava, 0, C.baseY(r.ava) + 3, look); fov = 62; }
@@ -521,7 +640,7 @@ function buildHud() {
   const root = $('#hud'); root.innerHTML = '';
   hud = racers.map((r, i) => {
     const el = document.createElement('div'); el.className = 'view' + (versus ? ' split' : '');
-    el.innerHTML = `<div class="tl">${versus ? `<div class="who">PLAYER ${i + 1}</div>` : ''}<div class="lab">TIME</div><div class="time">00:00.00</div><div class="delta"></div></div>
+    el.innerHTML = `<div class="tl">${versus ? `<div class="who">PLAYER ${i + 1}</div>` : mode === 'practice' ? '<div class="who">PRACTICE</div>' : ''}<div class="lab">TIME</div><div class="time">00:00.00</div><div class="delta"></div></div>
       <div class="prog"><div class="bar"><i></i><em></em>${C.CHECKPOINTS.map((s) => `<u style="left:${(s / C.LENGTH) * 100}%"></u>`).join('')}</div><div class="lab dist"></div><div class="lab cp"></div></div>
       <div class="warn hidden"></div><div class="spd"><b>0</b><div class="lab">KM/H</div></div>`;
     root.appendChild(el);
@@ -545,13 +664,14 @@ function updateHud() {
     h.av.style.width = clamp(r.ava / C.LENGTH, 0, 1) * 100 + '%';
     h.dist.textContent = `${Math.max(0, C.LENGTH - r.s).toFixed(0)} M TO GO`;
     h.cp.textContent = `CHECKPOINT ${r.checkpoint + 1}/${C.CHECKPOINTS.length}`;
-    if (!versus && best?.splits && r.checkpoint >= 0 && best.splits[r.checkpoint] != null) {
-      const d = r.splits[r.checkpoint] - best.splits[r.checkpoint];
+    const pb = mode === 'solo' ? best() : null;
+    if (pb?.splits && r.checkpoint >= 0 && pb.splits[r.checkpoint] != null && r.splits[r.checkpoint] != null) {
+      const d = r.splits[r.checkpoint] - pb.splits[r.checkpoint];
       h.delta.textContent = `PB ${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`; h.delta.style.color = d <= 0 ? '#7dffb0' : '#ff7ab8';
-    } else h.delta.textContent = !versus && best ? `PB ${fmtTime(best.time)}` : '';
-    const gap = r.gap, near = !r.finished && !r.buried && gap < 34;
+    } else h.delta.textContent = pb ? `PB ${fmtTime(pb.time)}` : '';
+    const gap = r.gap, near = r.chase && !r.finished && !r.buried && gap < 34;
     h.warn.classList.toggle('hidden', !near);
-    if (near) h.warn.textContent = `▲ AVALANCHE ${Math.max(0, gap).toFixed(0)} M ▲`;
+    if (near) h.warn.textContent = `▲ ${C.TRACK.chaseName} ${Math.max(0, gap).toFixed(0)} M ▲`;
   });
 }
 
@@ -584,15 +704,16 @@ function frame(now) {
   if (inMenu3d) return renderShowcase(dt);
 
   if (state === 'title' || state === 'menu') return renderDemo(dt);
+  if (!racers.length) return;
   if (state === 'replay') return renderReplay(dt);
 
   const rects = viewRects();
   if (state === 'race') {
     // fixed small steps keep the physics identical at any frame rate
-    const steps = Math.ceil(dt / (1 / 120)), h = dt / steps;
+    const sim = dt * (auto || 1), steps = Math.ceil(sim / (1 / 120)), h = sim / steps;
     racers.forEach((r, i) => {
       const inp = Input.readInput(i, versus, pads);
-      for (let k = 0; k < steps; k++) { r.step(h, inp); if (r.events.length) handleEvents(r, rigs[i]); }
+      for (let k = 0; k < steps; k++) { r.step(h, auto ? botInput(r) : inp); if (r.events.length) handleEvents(r, rigs[i]); }
       if (!r.finished && !r.buried) record(rigs[i], r, dt); else if (r.finished && rigs[i].orbit < 1) record(rigs[i], r, dt);
     });
     checkEnd(dt);
@@ -609,13 +730,13 @@ function frame(now) {
       placeRider(rig, r, vdt || 0.001, r.finished ? 1 : 0);
       carve = riderFx(rig, r, vdt);
       danger = updateCamera(rig, r, vdt);
-      rig.haz.update(vdt, r, (f, p) => { audio.play('explode'); if (Math.abs(f.s - r.s) < 40) rig.shake = 0.5; burst(p, 40, 0xbfe4ff, 14, 0.25, 0.9); });
+      rig.haz.update(vdt, r, (f, p) => { audio.play('explode'); if (Math.abs(f.s - r.s) < 40) rig.shake = 0.5; burst(p, 40, f.kind === 'meteor' ? 0xff7a20 : 0xbfe4ff, 14, 0.25, 0.9, 1, f.kind === 'meteor' ? sparks : spray); }, sparks);
       rig.flash = damp(rig.flash, 0, 6, vdt);
       audio.updateLoop(rig.loop, { speed: r.v, grounded: r.grounded, carve, rail: !!r.rail, gap: r.gap, surface: r.surface, active: state === 'race' && !r.finished && !r.buried });
     } else danger = clamp(1 - (r.gap - 8) / 30, 0, 1);
     return { rig, r, danger };
   });
-  if (!frozen) { spray.update(vdt); sparks.update(vdt); }
+  if (!frozen) { spray.update(vdt); sparks.update(vdt); world.update(time); }
   updateHud();
   views.forEach(({ rig, r, danger }, i) => drawView(i, rig, r, rects[i], vdt, {
     blur: settings.blur && !frozen ? smooth(27, 48, r.v) * 0.8 + (r.boost > 0 ? 0.5 : 0) : 0,
@@ -626,7 +747,7 @@ function frame(now) {
 
 // rear view that opens when the avalanche is close, so you can see it gaining
 function drawMirror(i, rig, r, rect) {
-  const open = !r.finished && !r.buried && r.gap < 32 && r.time > 1;
+  const open = r.chase && !r.finished && !r.buried && r.gap < 32 && r.time > 1;
   hud[i]?.el.classList.toggle('mirroring', open);
   const warn = hud[i]?.warn;
   if (warn) warn.style.top = '';
@@ -646,32 +767,54 @@ function drawView(i, rig, r, rect, dt, fx) {
   const cam = rig.camera;
   world.cull(r.s, gfx.q.far);
   // each camera only simulates and draws its own slide
-  rig.ava.update(dt, time, r.ava, r.gap, r.time > 0.5);
+  rig.ava.update(dt, time, r.ava, r.gap, r.time > 0.5 && r.chase !== false);
   lights.aim(rig.rider.group.position);
-  const cave = smooth(1080, 1140, r.s) * (1 - smooth(1420, 1480, r.s));
-  scene.fog.color.setRGB(lerp(0.0065, 0.018, cave), lerp(0.0100, 0.004, cave), lerp(0.055, 0.07, cave));
-  sky.follow(cam, time); snow.update(cam, time);
+  const theme = world.theme;
+  // each stretch of a track can have its own air
+  scene.fog.color.setHex(theme.fog.color); let density = theme.fog.density;
+  for (const [name, [color, d]] of Object.entries(theme.fog.sections || {})) {
+    const [a, b] = sectionRange(name), w = smooth(a - 30, a + 30, r.s) * (1 - smooth(b - 30, b + 30, r.s));
+    if (w > 0) { scene.fog.color.lerp(tmpCol.setHex(color), w); density = lerp(density, d, w); }
+  }
+  // a closing storm front eats the visibility
+  if (theme.chase.style === 'storm' && r.chase !== false) density *= 1 + 0.5 * clamp(1 - (r.gap - 8) / 40, 0, 1);
+  scene.fog.density = density;
+  const roof = theme.roof && sectionRange(theme.roof.section);
+  const cave = roof ? smooth(roof[0] - 20, roof[0] + 40, r.s) * (1 - smooth(roof[1] - 30, roof[1] + 30, r.s)) : 0;
+  sky.follow(cam, time); snow.update(cam, time, cave > 0.6);
   const scale = rect.h * gfx.ratio / (2 * Math.tan(cam.fov * Math.PI / 360));
   snow.mat.uniforms.scale.value = spray.mat.uniforms.scale.value = sparks.mat.uniforms.scale.value = rig.ava.spray.mat.uniforms.scale.value = scale;
-  gfx.render(i, scene, cam, rect, { ...fx, time, exposure: lerp(0.86, 1.15, cave) });
+  gfx.render(i, scene, cam, rect, { ...fx, time, exposure: lerp(theme.exposure, theme.caveExposure || theme.exposure, cave) });
 }
 
 function renderDemo(dt) {
   const r = demo, rig = rigs[0];
   const steps = Math.ceil(dt / (1 / 120));
   for (let k = 0; k < steps; k++) { r.ava = r.s - 46; r.avaV = r.v; r.step(dt / steps, botInput(r)); }
+  r.ava = r.s - 46; r.buried = false;
   r.events.length = 0;
-  if (r.finished || r.s > C.LENGTH - 20) { demo = new Racer(0, 0); demo.time = 4; resetRig(rig); return; }
+  if (r.finished || r.s > C.LENGTH - 20) { newDemo(); return; }
+  rig.rider.setVisible(true); world.update(time);
   placeRider(rig, r, dt, 0); riderFx(rig, r, dt);
   spray.update(dt); sparks.update(dt);
-  rig.haz.update(dt, r, () => {});
+  rig.haz.update(dt, r, () => {}, sparks);
   updateCamera(rig, r, dt);
-  // slow orbit for a title-screen look
-  const hd = C.heading(r.s), a = Math.sin(time * 0.22) * 1.1 + (state === 'menu' ? 0.5 : 0);
-  const p = rig.rider.group.position, cam = rig.camera;
-  cam.position.set(p.x - Math.sin(hd + a) * 5.5, p.y + 2.2 + Math.sin(time * 0.3) * 0.5, p.z + Math.cos(hd + a) * 5.5);
-  cam.lookAt(p.x, p.y + 1, p.z); cam.fov = 58; cam.updateProjectionMatrix();
-  drawView(0, rig, r, { x: 0, y: 0, w: innerWidth, h: innerHeight }, dt, { dof: state === 'menu' ? 0.9 : 0.25, blur: 0 });
+  const hd = C.heading(r.s), p = rig.rider.group.position, cam = rig.camera;
+  const choosing = state === 'menu' && $('#tracks');
+  if (choosing) { // the player swings this camera; left alone it circles by itself
+    preview.idle += dt;
+    if (preview.idle > 3) preview.yaw += dt * 0.22;
+    const a = hd + preview.yaw, c = Math.cos(preview.pitch) * preview.dist;
+    cam.position.set(p.x - Math.sin(a) * c, p.y + 1 + Math.sin(preview.pitch) * preview.dist, p.z + Math.cos(a) * c);
+  } else { // slow orbit for a title-screen look
+    const a = Math.sin(time * 0.22) * 1.1 + (state === 'menu' ? 0.5 : 0);
+    cam.position.set(p.x - Math.sin(hd + a) * 5.5, p.y + 2.2 + Math.sin(time * 0.3) * 0.5, p.z + Math.cos(hd + a) * 5.5);
+  }
+  cam.lookAt(p.x, p.y + 1, p.z); cam.fov = choosing && innerWidth < innerHeight ? 72 : 58;
+  cam.updateProjectionMatrix();
+  // keep the rider clear of the card on wide screens
+  if (choosing && innerWidth > innerHeight) cam.rotateY(-0.34);
+  drawView(0, rig, r, { x: 0, y: 0, w: innerWidth, h: innerHeight }, dt, { dof: state === 'menu' && !choosing ? 0.9 : 0.2, blur: 0 });
 }
 
 function renderShowcase(dt) {
@@ -695,7 +838,7 @@ function renderReplay(dt) {
   if (rp.t >= rp.total) { replay = null; $('#replayUI').classList.add('hidden'); $('#hud').classList.remove('hidden'); results(); return; }
   const f = rp.frames[rp.i];
   const rail = f.rail ? C.RAILS.find((x) => f.s >= x.s0 - 1 && f.s <= x.s1 + 1) : null;
-  const r = { ...f, rail, gap: f.s - f.ava, boost: 0, vy: 0, buried: false, time: 10 };
+  const r = { ...f, rail, gap: f.s - f.ava, boost: 0, vy: 0, buried: false, mines: {} };
   const sdt = dt * 0.55;
   placeRider(rig, r, sdt, f.finished ? 1 : 0); riderFx(rig, r, sdt);
   spray.update(sdt); sparks.update(sdt);
@@ -703,7 +846,8 @@ function renderReplay(dt) {
   const cam = rig.camera, p = rig.rider.group.position, late = rp.t > rp.total * 0.55;
   if (!late) {
     const s = Math.min(C.END - 40, rp.frames[Math.floor(rp.frames.length * 0.6)].s);
-    at(s, -6.5, C.groundY(s, -6.5) + 1.4, cam.position);
+    const d = Math.max(C.loBound(s) + 1, -6.5);
+    at(s, d, C.baseY(s) + 2.2, cam.position);
     cam.fov = clamp(2 * Math.atan(3 / cam.position.distanceTo(p)) * 180 / Math.PI, 14, 55);
   } else {
     orbitPoint(r.s, r.d, r.y + 2.4, 2.5 - (rp.t - rp.total * 0.55) * 0.5, 6, cam.position);
@@ -719,9 +863,13 @@ window.__whiteout = {
   face(a) { showcase.angle = a; },
   close() { const c = showcase.camera; showcase.fixed = true; },
   ava(i, gap) { const r = racers[i]; r.ava = r.s - gap; r.avaV = 30; },
-  finishNow() { const r = racers[0]; r.respawnAt(C.LENGTH - 90, 0); r.ava = r.s - 60; r.checkpoint = 5; rigs[0].init = false; },
+  finishNow(i = 0) { const r = racers[i]; r.respawnAt(C.LENGTH - 90, 0); r.ava = r.s - 60; r.checkpoint = C.CHECKPOINTS.length - 1; rigs[i].init = false; },
   get state() { return state; }, get racers() { return racers; }, gfx: () => gfx,
-  start(two = false) { versus = two; startRace(); countdown = 0.61; },
+  start(two = false, practice = false) { mode = two ? 'versus' : practice ? 'practice' : 'solo'; versus = two; startRace(); countdown = 0.61; },
+  track(id) { pick = TRACKS.findIndex((t) => t.id === id); loadTrack(id); },
+  get trackId() { return trackId; },
+  autopilot(x) { auto = x; },
+  get cleared() { return cleared; }, get bests() { return bests; },
   warp(i, s, d = 0) { const r = racers[i]; r.respawnAt(s, d); r.ava = s - 45; r.checkpoint = C.CHECKPOINTS.filter((c) => c <= s).length - 1; rigs[i].init = false; rigs[i].rider.scarf.ready = false; },
 };
 

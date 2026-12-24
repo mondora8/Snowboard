@@ -22,10 +22,33 @@ export class Audio {
     this.white = buf; this.brown = br;
     this.setVolumes(this.musicVol, this.sfxVol);
     this.step = 0; this.nextTime = c.currentTime + 0.1;
+    const bed = this.noise(this.brown, 'bandpass', 400, 0.6), hiss = this.noise(this.white, 'bandpass', 1200, 1.4);
+    this.amb = { bed, hiss, next: c.currentTime + 1 };
     this.timer = setInterval(() => this.schedule(), 40);
   }
 
   setVolumes(m, s) { this.musicVol = m; this.sfxVol = s; if (this.ctx) { this.music.gain.value = m * 0.55; this.sfx.gain.value = s; } }
+
+  // music and ambience for the track
+  setTheme(theme) { this.theme = theme; this.step = 0; }
+
+  // the sound of the place: wind, forest, lava, city or storm
+  ambience(dt) {
+    const c = this.ctx, a = this.amb, kind = this.theme?.ambient || 'wind', t = c.currentTime;
+    const [bf, bg, hf, hg] = { wind: [380, 0.1, 900, 0.015], forest: [300, 0.14, 1500, 0.02], lava: [95, 0.55, 3200, 0.012], city: [160, 0.22, 2600, 0.008], storm: [520, 0.3, 1300, 0.07] }[kind];
+    const gust = 0.7 + 0.3 * Math.sin(t * 0.7) + 0.2 * Math.sin(t * 2.1);
+    a.bed.f.frequency.setTargetAtTime(bf * gust, t, 0.3); a.bed.g.gain.setTargetAtTime(bg * gust, t, 0.3);
+    a.hiss.f.frequency.setTargetAtTime(hf * gust, t, 0.3); a.hiss.g.gain.setTargetAtTime(hg * gust, t, 0.3);
+    if (t < a.next) return;
+    a.next = t + 1.2 + Math.random() * 3.5;
+    if (kind === 'forest') { // a wolf, or an owl
+      if (Math.random() < 0.4) { this.tone(330, 1.6, 'sine', 0.09, t, 1.55); this.tone(332, 1.6, 'triangle', 0.04, t + 0.05, 1.5); }
+      else for (let i = 0; i < 2; i++) this.tone(410, 0.22, 'sine', 0.07, t + i * 0.3, 0.85);
+    } else if (kind === 'lava') { for (let i = 0; i < 4; i++) this.burst('lowpass', 300 + Math.random() * 500, 0.18, 0.3, 0.4, t + Math.random() * 0.8); }
+    else if (kind === 'city') { if (Math.random() < 0.5) { this.tone(620, 0.7, 'sine', 0.05, t, 1.5); this.tone(930, 0.7, 'sine', 0.05, t + 0.7, 0.67); } else this.tone(150, 1.4, 'sawtooth', 0.04, t, 0.8); }
+    else if (kind === 'storm') { this.burst('lowpass', 500, 1.6, 0.35, 0.15, t); }
+    else this.tone(1800 + Math.random() * 900, 0.5, 'sine', 0.025, t, 0.9);
+  }
 
   noise(buffer, type, freq, q = 1) {
     const c = this.ctx, src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
@@ -42,7 +65,8 @@ export class Audio {
     if (p.pan) p.pan.value = pan;
     p.connect(this.sfx);
     const mk = (buf, type, f, q) => { const n = this.noise(buf, type, f, q); n.g.disconnect(); n.g.connect(p); return n; };
-    const loop = { wind: mk(this.white, 'bandpass', 500, 0.5), carve: mk(this.white, 'bandpass', 2200, 0.8), rumble: mk(this.brown, 'lowpass', 130, 0.7), grindN: mk(this.white, 'highpass', 4200, 2) };
+    const engine = c.createOscillator(), eg = c.createGain(); engine.type = 'sawtooth'; engine.frequency.value = 48; eg.gain.value = 0; engine.connect(eg); eg.connect(p); engine.start();
+    const loop = { engine: { o: engine, g: eg }, wind: mk(this.white, 'bandpass', 500, 0.5), carve: mk(this.white, 'bandpass', 2200, 0.8), rumble: mk(this.brown, 'lowpass', 130, 0.7), grindN: mk(this.white, 'highpass', 4200, 2) };
     const o = c.createOscillator(), o2 = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
     o.type = 'sawtooth'; o2.type = 'square'; o.frequency.value = 620; o2.frequency.value = 931; f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 5; g.gain.value = 0;
     o.connect(f); o2.connect(f); f.connect(g); g.connect(p); o.start(); o2.start();
@@ -63,7 +87,9 @@ export class Audio {
     set(l.grind.g.gain, active && rail ? 0.09 : 0); set(l.grindN.g.gain, active && rail ? 0.12 : 0);
     set(l.grind.o.frequency, 480 + speed * 8 + Math.random() * 40);
     const near = active ? clamp(1 - (gap - 5) / 90, 0, 1) : 0;
-    set(l.rumble.g.gain, active ? 0.12 + near * near * 1.1 : 0); set(l.rumble.f.frequency, 80 + near * 320);
+    const style = this.theme?.chase.style;
+    set(l.engine.g.gain, style === 'machine' ? near * near * 0.35 : 0); set(l.engine.o.frequency, 40 + near * 40 + Math.random() * 6);
+    set(l.rumble.g.gain, active && gap < 300 ? 0.12 + near * near * 1.1 : 0); set(l.rumble.f.frequency, (style === 'storm' ? 260 : style === 'eruption' ? 60 : 80) + near * (style === 'storm' ? 700 : 320));
   }
 
   silenceLoops() { for (const l of this.loops) this.updateLoop(l, { speed: 0, grounded: false, carve: 0, rail: false, gap: 999, active: false }); }
@@ -102,6 +128,10 @@ export class Audio {
     else if (name === 'finish') { [523, 659, 784, 1046, 784, 1046, 1318].forEach((f, i) => { this.tone(f, 0.4, 'sawtooth', 0.13, t + i * 0.12); this.tone(f / 2, 0.4, 'triangle', 0.18, t + i * 0.12); }); this.burst('highpass', 3000, 2.2, 0.18); }
     else if (name === 'buried') { this.burst('lowpass', 1200, 2.4, 1, 0.05); this.tone(120, 2, 'sawtooth', 0.25, 0, 0.2); }
     else if (name === 'click') this.tone(900, 0.07, 'triangle', 0.12, 0, 1.4);
+    else if (name === 'vent') { this.burst('bandpass', 900, 1.1, 0.7, 5); this.tone(130, 0.7, 'sine', 0.35, 0, 3); }
+    else if (name === 'laser') { this.tone(2200, 0.35, 'sawtooth', 0.2, 0, 0.15); this.burst('highpass', 6000, 0.3, 0.4); }
+    else if (name === 'beep') { for (let i = 0; i < 5; i++) this.tone(1400 + i * 90, 0.08, 'square', 0.14, t + i * (0.3 - i * 0.035)); }
+    else if (name === 'bog') this.burst('lowpass', 700, 0.5, 0.6, 0.3);
     else if (name === 'stumble') this.burst('bandpass', 900, 0.2, 0.4);
   }
 
@@ -109,10 +139,13 @@ export class Audio {
   schedule() {
     const c = this.ctx;
     if (!c || c.state !== 'running') return;
-    const sixteenth = 60 / 128 / 4;
+    this.ambience();
+    const M = this.theme?.music || { bpm: 128, chords: [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]], lead: 'square', bass: 'sawtooth' };
+    const sixteenth = 60 / M.bpm / 4;
+    this.delay.delayTime.value = sixteenth * 3;
     if (this.nextTime < c.currentTime - 0.3) this.nextTime = c.currentTime + 0.05;
     const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
-    const CHORDS = [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]];
+    const CHORDS = M.chords;
     while (this.nextTime < c.currentTime + 0.15) {
       const i = this.step % 16, bar = Math.floor(this.step / 16), ch = CHORDS[bar % 4], t = this.nextTime, hot = this.intensity, drop = hot > 0.2;
       if (drop ? i % 4 === 0 : i === 0 || i === 10) {
@@ -122,9 +155,9 @@ export class Audio {
       if (drop && (i === 4 || i === 12)) { this.burst('bandpass', 1900, 0.16, 0.5, 0, t, this.music); this.tone(200, 0.1, 'triangle', 0.25, t, 0.6, this.music); }
       if (drop && i % 2 === 0) this.burst('highpass', 8500, i % 4 === 2 ? 0.09 : 0.03, i % 4 === 2 ? 0.22 : 0.12, 0, t, this.music);
       if (hot > 0.75) this.burst('highpass', 10000, 0.02, 0.09, 0, t, this.music);
-      if (drop && i % 4 !== 0) this.tone(hz(ch[0] - 12 + (i === 14 ? 12 : 0)), sixteenth * 0.9, 'sawtooth', 0.16, t, 0, this.duck);
+      if (drop && i % 4 !== 0) this.tone(hz(ch[0] - 12 + (i === 14 ? 12 : 0)), sixteenth * 0.9, M.bass, M.bass === 'triangle' ? 0.3 : 0.16, t, 0, this.duck);
       const arp = [0, 1, 2, 1, 2, 0, 1, 2];
-      if (bar % 8 >= 2 && i % 2 === 0) { const n = hz(ch[arp[i / 2]] + (i > 6 ? 24 : 12)); const g = this.tone(n, sixteenth * 1.5, 'square', 0.045, t, 0, this.duck); if (g) g.connect(this.delay); }
+      if (bar % 8 >= 2 && i % 2 === 0) { const n = hz(ch[arp[i / 2]] + (i > 6 ? 24 : 12)); const g = this.tone(n, sixteenth * 1.5, M.lead, M.lead === 'triangle' ? 0.11 : 0.045, t, 0, this.duck); if (g) g.connect(this.delay); }
       if (i === 0) for (const m of ch) for (const det of [-0.12, 0.12]) this.tone(hz(m + 12 + det), sixteenth * 16, 'sawtooth', 0.018, t, 0, this.duck);
       if (hot > 0.55 && [0, 3, 6, 10, 12].includes(i) && bar % 2) { const g = this.tone(hz(ch[(i / 3 | 0) % 3] + 24), sixteenth * 2.5, 'sawtooth', 0.05, t, 0, this.duck); if (g) g.connect(this.delay); }
       this.nextTime += sixteenth; this.step++;

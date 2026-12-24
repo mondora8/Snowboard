@@ -103,3 +103,23 @@ export const boardArt = (style, c1, c2) => canvasTex(256, 1024, (g, w, h) => {
   g.save(); g.translate(w / 2, h * 0.62); g.rotate(-Math.PI / 2); g.fillStyle = '#fff';
   g.font = 'italic 900 88px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('WHITEOUT', 0, 0); g.restore();
 }, { repeat: false });
+
+// a tower face: dark glass with a scatter of lit windows
+export const windowsTex = (color, seed) => canvasTex(128, 256, (g, w, h) => {
+  const r = rng(seed * 97), col = '#' + color.toString(16).padStart(6, '0');
+  g.fillStyle = '#0a0a22'; g.fillRect(0, 0, w, h);
+  for (let y = 6; y < h; y += 14) for (let x = 6; x < w; x += 16) {
+    const k = r();
+    g.globalAlpha = k > 0.72 ? 0.55 + r() * 0.45 : 0.12;
+    g.fillStyle = k > 0.93 ? '#ffd9a0' : k > 0.72 ? col : '#5566aa';
+    g.fillRect(x, y, 10, 7);
+  }
+});
+
+// the city far below a rooftop gap
+export const streetTex = (c1, c2) => canvasTex(256, 256, (g, w, h) => {
+  const r = rng(12), hex = (c) => '#' + c.toString(16).padStart(6, '0');
+  g.fillStyle = '#060516'; g.fillRect(0, 0, w, h);
+  g.fillStyle = hex(c1); g.fillRect(w * 0.3, 0, 3, h); g.fillStyle = hex(c2); g.fillRect(w * 0.7, 0, 3, h);
+  for (let i = 0; i < 240; i++) { g.fillStyle = r() > 0.5 ? hex(c1) : r() > 0.4 ? hex(c2) : '#ffd9a0'; g.globalAlpha = 0.3 + r() * 0.7; g.fillRect(r() * w, r() * h, 2 + r() * 4, 2); }
+});

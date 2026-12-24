@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Whiteout 2300</title>
-<meta name="claude:search" content="Whiteout 2300 is a 3D snowboard racing game: ride a 2.3 km frozen canyon, grind neon rails, jump crevasses and outrun an avalanche. Solo time trial and two-player split screen, with keyboard, gamepad and touch controls.">
+<meta name="claude:search" content="Whiteout 2300 is a 3D snowboard racing game with five downhill tracks: a neon glacier, a moonlit forest, a volcano, a snowbound neon city and a blizzard summit. Solo time trial, two-player split screen and practice, with keyboard, gamepad and touch controls.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <style>
 :root{--cy:#2ff3ff;--mg:#ff3fc8;--pu:#8a4dff;--ink:#e8f6ff;--bg:rgba(9,11,34,.78)}
@@ -21,6 +21,21 @@ h2{font-size:clamp(20px,4.4vmin,40px);font-style:italic;font-weight:900;letter-s
 .menu{display:flex;flex-direction:column;gap:min(1.4vh,10px);width:min(360px,86vw)}
 .btn{padding:min(1.9vh,14px) 24px;font-weight:800;font-style:italic;letter-spacing:.1em;font-size:clamp(13px,2.6vmin,18px);background:var(--bg);border-left:4px solid var(--cy);clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%);text-align:left;transition:transform .15s,background .15s}
 .btn:hover,.btn:focus-visible{transform:translateX(6px);background:linear-gradient(90deg,rgba(47,243,255,.35),rgba(138,77,255,.35));outline:none}
+.btn.small{padding:min(1vh,8px) 18px;font-size:clamp(11px,2.2vmin,14px)}
+.btn:disabled{opacity:.45;cursor:default}
+#tracks{align-items:flex-end;justify-content:safe center;pointer-events:none;gap:0}
+.card{pointer-events:auto;width:min(390px,56vw);max-height:100%;overflow:auto;touch-action:pan-y;background:var(--bg);border:1px solid rgba(47,243,255,.3);padding:min(2vh,14px) 16px;backdrop-filter:blur(8px)}
+.card h3{font-size:clamp(19px,5vmin,34px);font-style:italic;font-weight:900;line-height:1.05;text-shadow:0 0 16px var(--mg)}
+.card .tag{font-size:clamp(10px,2vmin,13px);letter-spacing:.3em;font-weight:800;color:var(--mg);margin-bottom:min(1vh,8px)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:min(.7vh,5px) 10px;font-size:clamp(10px,2.3vmin,13px);line-height:1.3;margin-bottom:min(1.4vh,10px);align-items:baseline}
+.facts span{color:var(--cy);font-size:.8em;font-weight:800;letter-spacing:.16em}
+.facts i{color:var(--mg);font-style:normal;letter-spacing:.1em}
+.facts .locked{color:#ff7ab8}
+.card .row{gap:8px;margin-top:6px}
+.card .row .btn{min-width:0;text-align:center}
+.card .row .btn.primary{flex:1}
+.hint{position:fixed;left:max(14px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom))}
+@media (orientation:portrait){#tracks{align-items:center;justify-content:flex-end}.card{width:min(440px,96vw);max-height:62vh}.hint{bottom:auto;top:max(10px,env(safe-area-inset-top))}}
 .btn.primary{border-color:var(--mg);background:linear-gradient(90deg,rgba(255,63,200,.6),rgba(138,77,255,.55))}
 .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center}
 .row .btn{min-width:150px}
